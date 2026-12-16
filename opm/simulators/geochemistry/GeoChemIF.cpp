@@ -326,6 +326,26 @@ void CGeoChemIF::SolveChem_I(double* ctot,
 
     int new_key = create_unique_key_from_positive_elements(ctot_min, sizem);
     int key;
+
+    // Lookup table (interpolate > 0): one splay tree per mineral set, the set being the minerals
+    // the caller holds (ctot_min > 0), and nodes keyed by the binned water, dt, temperature and
+    // log activities. Only the tree of the CALLER's set is searched (st_caller, first pass). Its
+    // node holds the water change of the whole solve, after every new supersaturated mineral the
+    // solver seeded (SolveChem_ST writes ZERO_THRESHOLD into ctot_min and returns the new key),
+    // and the key of the set the solve ended on, whose sm_min_ turns the water change into the
+    // mineral change below. On a miss the solver runs over the sets as the table-off branch does
+    // (table_miss); on a hit nothing runs and the loop passes once more only when the stored set
+    // is another, to take its BasVec.
+    //
+    // Before (D-49), a node of a solve that seeded a mineral stored no values, only the new key,
+    // and the call then searched the tree of the new set with the same water key. That tree is
+    // shared with cells that HOLD the mineral: a node from a cell that dissolved it (its water on
+    // the undersaturated side of the same bin) was replayed into a cell holding none, which came
+    // back with a negative change (anhydrite -3.95e-6 per litre in every such call on pyFlow's
+    // thermal fixture; table off precipitates +1.0e-5). The reverse also happened: a holding cell
+    // replayed the change of a cell where the mineral had just been seeded.
+    SplayTree* st_caller = nullptr;
+    bool table_miss = false;
     do
     {
         Vp = Vpp[new_key];
@@ -345,47 +365,78 @@ void CGeoChemIF::SolveChem_I(double* ctot,
 
         if (INTERPOLATE)
         {
-            SplayTree& st_tmp = *solutions_manager_.get(key);
-
-            std::vector<int> st_key = solutions_manager_.createKey(ctot, dt, Vp->Temp_[gFluidPhase::WATER], log_a_min);
-
-            // Note: After the function call, st_key is in a moved-from state.
-            const bool keyDidNotExistBefore = st_tmp.SplayNewKey(st_key);
-            ++splay_tree_lookups_;
-
-            // After splaying, the new key is at the root. However, if the key
-            // did NOT exist before, the root of the splay tree should now
-            // point to the same address in memory as "new node".
-            // Hence, we need to solve a new geochemical system...
-            if (keyDidNotExistBefore)
+            if (st_caller == nullptr)
             {
-                ++splay_tree_solves_;
-                const int new_mineral_key = GCS_->SolveChem_ST(
-                    st_tmp.mineralCombinationKey(),
-                    dt,
-                    mass_phase,
-                    ctot,
-                    ctot_ads,
-                    ctot_min,
-                    log_a_min,
-                    val_log_.data()
-                );
+                st_caller = solutions_manager_.get(key);
 
-                // The convergence flag belongs to the run just made, so it is read here.
-                // Note: this branch does not act on the flag; a non-converged result
-                // (zero deltas; the pH, sigma and psi slots keep what val_log_ held,
-                // zero on the first pass) is stored in the tree like any other and
-                // replayed by later hits.
-                ++solve_chem_counters_.solver_runs;
-                if (!GCS_->massBalanceHasConverged()) ++solve_chem_counters_.not_converged;
+                std::vector<int> st_key = solutions_manager_.createKey(ctot, dt, Vp->Temp_[gFluidPhase::WATER], log_a_min);
 
-                st_tmp.insertValues(new_mineral_key, val_log_.data());
-            }
-            else
-            {
+                // Note: After the function call, st_key is in a moved-from state.
+                // After splaying, the new key is at the root. However, if the key
+                // did NOT exist before, the root of the splay tree should now
+                // point to the same address in memory as "new node".
+                // Hence, we need to solve a new geochemical system...
+                table_miss = st_caller->SplayNewKey(st_key);
+                ++splay_tree_lookups_;
+
                 // Table hit: no solver run, so GCS_->massBalanceHasConverged() still
                 // describes an earlier run and is not read.
-                ++solve_chem_counters_.tree_hits;
+                if (!table_miss) ++solve_chem_counters_.tree_hits;
+            }
+            SplayTree& st_tmp = *st_caller;
+
+            if (table_miss)
+            {
+                ++splay_tree_solves_;
+                int new_mineral_key;
+                try
+                {
+                    new_mineral_key = GCS_->SolveChem_ST(
+                        key,  // this pass's mineral set (the caller's on the first pass)
+                        dt,
+                        mass_phase,
+                        ctot,
+                        ctot_ads,
+                        ctot_min,
+                        log_a_min,
+                        val_log_.data()
+                    );
+                }
+                catch (...)
+                {
+                    // E.g. a temperature or pressure outside the water model's range. The
+                    // node SplayNewKey() just linked in holds no values yet; take it out so
+                    // the tree stays valid if the caller catches the error and goes on.
+                    st_tmp.discardNewKey();
+                    throw;
+                }
+
+                // The convergence flag belongs to the run just made, so it is read here.
+                ++solve_chem_counters_.solver_runs;
+                if (!GCS_->massBalanceHasConverged())
+                {
+                    // Same as the table-off branch below: hand the input back unchanged
+                    // (zero mineral change; ctot_ads, pH, sigma and psi untouched) and count
+                    // it. Nothing is stored: a non-converged run leaves zero deltas and a pH
+                    // slot that was never written, which later hits of this key would
+                    // replay as a valid result. Removing the node makes the next call with
+                    // this key run the solver again.
+                    st_tmp.discardNewKey();
+                    ++solve_chem_counters_.not_converged;
+                    for (int i = 0; i < sizeb; ++i)     ctot[i]     = c_old_[i];
+                    for (int i = 0; i < sizem; ++i)     ctot_min[i] = 0.0;
+                    return;
+                }
+
+                if (new_mineral_key != key)
+                {
+                    // A new supersaturated mineral was seeded into ctot_min: solve again over
+                    // the new set, still filling the caller's node.
+                    new_key = new_mineral_key;
+                    continue;  // to the loop test
+                }
+                st_tmp.insertValues(key, val_log_.data());
+                table_miss = false;  // filled; a later pass would only read it
             }
             tn_tmp = st_tmp.root();
             new_key = tn_tmp->mineral_combination_key_;

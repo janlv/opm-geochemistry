@@ -47,6 +47,7 @@ public:
 
     bool SplayNewKey(std::vector<int> key);
     void insertValues(int new_mineral_combination_key, double* new_values);
+    void discardNewKey();
 
 private:
     int mineral_combination_key_{-1};

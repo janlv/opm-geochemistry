@@ -184,7 +184,8 @@ class CGeoChemIF
         std::size_t solver_runs{0};
         // Runs of the above whose mass balance did not converge, read right after each run.
         std::size_t not_converged{0};
-        // Splay-tree look-ups (interpolate > 0) that found the key, so no solver run.
+        // Calls (interpolate > 0) whose look-up in the tree of the caller's mineral set found
+        // the key, so no solver run; at most one per call.
         std::size_t tree_hits{0};
     };
     SolveChemCounters solve_chem_counters_{};

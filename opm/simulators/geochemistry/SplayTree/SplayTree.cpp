@@ -158,7 +158,12 @@ bool SplayTree::SplayNewKey(std::vector<int> key)
     return (root_ == new_node_);  // If false, it means the key already existed in the tree.
 }
 
-/** Must only be called when the root is the same as new_node. */
+/** Must only be called when the root is the same as new_node.
+ *
+ * Stores the values of a whole solve and the mineral set it ended on. That set differs from the
+ * tree's own (the minerals the caller held) when the solve seeded a new supersaturated mineral;
+ * CGeoChemIF::SolveChem_I then reads the values from this node and the mineral basis of that set.
+ * Before D-49 such a node kept no values and the call went on in the tree of the new set. */
 void SplayTree::insertValues(int new_mineral_combination_key, double* new_values)
 {
     assert(root_ == new_node_);
@@ -166,22 +171,62 @@ void SplayTree::insertValues(int new_mineral_combination_key, double* new_values
 
     root_->val_.resize(num_values_); // Note: This is needed.
 
-    if (new_mineral_combination_key == mineral_combination_key_)
-    {   // The only situation in which this condition can fail to hold
-        // is when there is a new super-saturated mineral. If the solver
-        // diverges, it simply returns the old (i.e., input) key.
-        for(int i=0; i < num_values_; ++i)
-        {
-            root_->val_[i] = new_values[i];
-        }
+    for(int i=0; i < num_values_; ++i)
+    {
+        root_->val_[i] = new_values[i];
     }
-
-    // TODO: Here, the splay tree and its root can end up having different
-    //       mineral keys, due to the appearance of a new mineral... Ok?
     root_->mineral_combination_key_ = new_mineral_combination_key;
 
     new_node_ = new TreeNode(num_key_);
     ++numberOfTreeNodes_;
+}
+
+/**
+ * Takes back the node that the last SplayNewKey() linked in as the root when it returned true,
+ * instead of filling it with insertValues(). Used when no valid solution exists for the new key
+ * (the solver did not converge, or threw): the tree must not keep a node that later look-ups of
+ * the same key would find and replay.
+ *
+ * The node is an ordinary root at this point, so it is removed by the usual deletion of a BST
+ * root; new_node_ keeps pointing at it and is reused by the next new key, and
+ * numberOfTreeNodes_ is unchanged (it only grows in insertValues()). After SplayNewKey() the old
+ * root hangs below the new node with one empty side (its left side when it went right, its right
+ * side when it went left), so one of the first two branches applies and the removal is O(1).
+ *
+ * Must only be called when the root is new_node_ (directly after SplayNewKey() returned true).
+ */
+void SplayTree::discardNewKey()
+{
+    assert(root_ == new_node_);
+
+    TreeNode* left = root_->left_;
+    TreeNode* right = root_->right_;
+
+    if (right != nil_node_ && right->left_ == nil_node_)
+    {   // The right child is the smallest key above the removed one: it becomes the root.
+        right->left_ = left;
+        root_ = right;
+    }
+    else if (left != nil_node_ && left->right_ == nil_node_)
+    {   // The left child is the largest key below the removed one: it becomes the root.
+        left->right_ = right;
+        root_ = left;
+    }
+    else if (left == nil_node_)
+    {   // Covers the tree that held only the new node (both sides nil).
+        root_ = right;
+    }
+    else
+    {   // General case (not produced by SplayNewKey()): hang the right subtree below the
+        // largest key of the left subtree.
+        TreeNode* max_left = left;
+        while (max_left->right_ != nil_node_) max_left = max_left->right_;
+        max_left->right_ = right;
+        root_ = left;
+    }
+
+    new_node_->left_ = nullptr;
+    new_node_->right_ = nullptr;
 }
 
 void SplayTree::rotateLeftChildOfRoot()

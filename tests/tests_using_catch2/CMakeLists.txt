@@ -31,6 +31,7 @@ set(CATCH2_SOURCE_FILES
     test_linear_algebra.cpp
     test_parse_chemistry.cpp
     test_string_functions.cpp
+    test_table_absent_mineral.cpp
     test_thermo.cpp
     test_utility_functions.cpp
 )
