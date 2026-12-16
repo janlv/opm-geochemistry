@@ -476,8 +476,9 @@ void TransportCellChemistry::ensure_solver_ready() const
  *  - pH, sigma, psi:   always 7, 0, 0 (InitChemData's start values; nothing here sets them).
  *
  * A cell's porosity is converted once per run of equal values, so a uniform porosity costs one
- * conversion. The conversion stops the process (std::exit in compute_rock_density()) when a cell
- * has porosity 1 and the solution a mineral with a positive weight fraction.
+ * conversion. The conversion throws std::invalid_argument (ValueError in Python) from
+ * compute_rock_density() when a cell has porosity 1 and the solution a mineral with a positive
+ * weight fraction.
  */
 py::dict TransportCellChemistry::build_templates(const double* porosity, std::size_t no_cells)
 {

@@ -100,3 +100,17 @@ def test_input_without_the_geochem_block_raises() -> None:
     text = payload().replace("geochem\n", "")
     with pytest.raises(ValueError, match="geochem"):
         TransportCellChemistry().initialize(text, [0.5], SPECIES_ORDER, "RESERVOIR")
+
+
+def test_porosity_one_with_a_seeded_mineral_raises() -> None:
+    """A cell of porosity exactly 1 cannot hold the input's calcite: ValueError, not a process exit.
+
+    The conversion of weight fractions to amounts divides by the rock volume ``1 - phi``;
+    ``compute_rock_density`` refuses a porosity of 1 with a mineral of positive weight fraction.
+    It used to end the process with ``std::exit(-1)``; it now throws, and the solver stays usable.
+    """
+    solver = TransportCellChemistry()
+    with pytest.raises(ValueError, match="porosity is equal to unity"):
+        initialise([0.3, 1.0], solver)
+    _, init = initialise([0.3], solver)
+    assert init["templates"]["RESERVOIR"]["minerals_per_phi"][0, CALCITE] > 0.0
