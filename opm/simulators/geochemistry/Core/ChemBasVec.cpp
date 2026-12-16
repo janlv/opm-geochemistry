@@ -1342,6 +1342,11 @@ BasVec* BasVec::convert_nlin_rate_equations_to_equilibrium(const double* cmin)
                 Vp_eq_->ICS_->SM_basis_->row_name_[pos_sup_bas_[i]]);
 
             Vp_eq_->add_new_buffer_mineral(index_rock, index_buffer);
+
+            // Remember where this buffer's inventory lives in the solver's mineral array, so
+            // that update_mineral_concentrations_equilibrium() can book its change.
+            Vp_eq_->converted_rate_minerals_.emplace_back(
+                index_buffer, ICS_->krmap_[Vp_eq_->pos_rel_sup_min_[i]]);
         }
 
         Vp_eq_->charge_balance_ = true;
@@ -1437,6 +1442,22 @@ void BasVec::update_mineral_concentrations_equilibrium(const double* c0_min,
                               / mass_phase[ICS_->phase_[i]];
 
         c_min[mineral_index] = c0_min[mineral_index] + dc_min;
+    }
+
+    // At dt = 0, convert_nlin_rate_equations_to_equilibrium() turns the rate minerals into
+    // buffers of this BasVec (Vp_eq_), not of the shared ICS_, so the loop above does not see
+    // them, and update_mineral_concentrations_kinetics() returns at once (size_sup_min_ = 0).
+    // Their inventory then came back unchanged while the water changed (e.g. 1.58e-2 mol/L of
+    // calcite precipitated from a North Sea formation water at 130 C and 495 bar). The solve's
+    // add_F_rock_min() writes their precipitated amount into SM_mineral_->delta_ (positive =
+    // precipitated, mol per L water) as for the input buffers; book it the same way. Rate
+    // minerals react with the water phase only (update_mineral_concentrations_kinetics() applies
+    // no phase-mass ratio), so the ratio here is 1. The lookup-table path derives the mineral
+    // change from the water (update_ctot_and_ctot_mineral) and overwrites what is written here,
+    // so it is unchanged and the two paths now agree. Empty, and no work, for dt > 0.
+    for (const auto& [buffer_row, mineral_index] : converted_rate_minerals_)
+    {
+        c_min[mineral_index] = c0_min[mineral_index] + ICS_->SM_mineral_->delta_[buffer_row];
     }
 }
 
