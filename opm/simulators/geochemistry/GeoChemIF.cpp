@@ -443,6 +443,17 @@ void CGeoChemIF::SolveChem_I(double* ctot,
         }
         else
         {   // No interpolation
+            // The mineral change returned below (ctot_min -= c_min_old_) must be measured
+            // from the inventory this solver run starts from. When the previous pass found a
+            // new supersaturated mineral, SolveChem_ST() seeded it by writing ZERO_THRESHOLD
+            // into ctot_min over the caller's value, which is 0 or negative (a kinetic
+            // mineral dissolved past its inventory in an earlier step). Measured from the
+            // caller's value, the change would book that reset as precipitation the water
+            // never paid for, creating mass (sulphate and calcium when anhydrite forms again
+            // in such a cell). The table branch derives the change from the water and is not
+            // affected. On the first pass this copies the same values as at the top.
+            for (int i = 0; i < sizem; ++i)     c_min_old_[i] = ctot_min[i];
+
             new_key = GCS_->SolveChem_ST(
                 key,
                 0.0, // or dt...
