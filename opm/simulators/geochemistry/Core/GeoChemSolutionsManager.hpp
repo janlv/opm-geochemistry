@@ -59,6 +59,14 @@ class GeochemicalSolutionsManager
 
     void print_information() const;
 
+    /** Totals over all splay trees (all zero when the splay-tree resolution is 0). */
+    struct TreeTotals
+    {
+        std::size_t stored_solutions{0};  // Tree nodes holding a solution, summed over trees.
+        std::size_t trees_used{0};        // Trees holding at least one solution.
+    };
+    TreeTotals tree_totals() const;
+
     SplayTree* get(int key);
 
     BasVec** get_vchem(const double* c_bas,

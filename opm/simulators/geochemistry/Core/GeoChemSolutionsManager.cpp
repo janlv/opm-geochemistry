@@ -143,6 +143,28 @@ void GeochemicalSolutionsManager::print_information() const
     }
 }
 
+/**
+ * Sums the node counts of all splay trees. SplayTree::numberOfTreeNodes() starts at 1,
+ * because it also counts the spare node that the next new key is written into, so the
+ * number of stored solutions in a tree is numberOfTreeNodes() - 1.
+ *
+ * A tree that was searched always holds a solution (the first search on an empty tree
+ * inserts one), so "at least one stored solution" also covers "at least one look-up".
+ * Note that SplayTree::numberOfLookups() counts every search on a non-empty tree, misses
+ * included, so it is not a hit count; hits are counted in CGeoChemIF::SolveChem_I().
+ */
+GeochemicalSolutionsManager::TreeTotals GeochemicalSolutionsManager::tree_totals() const
+{
+    TreeTotals totals;
+    for (const auto& tree : sp_)
+    {
+        const std::size_t stored = tree->numberOfTreeNodes() - 1;
+        totals.stored_solutions += stored;
+        if (stored > 0) ++totals.trees_used;
+    }
+    return totals;
+}
+
 SplayTree* GeochemicalSolutionsManager::get(int key)
 {
     SplayTree* pSplay_tree = sp_[key].get();
