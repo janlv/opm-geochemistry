@@ -181,9 +181,26 @@ class GCSolver
     RealVec delta_calc_;
     std::vector<int> chem_indx_;
 
+    // Factors of the rate law r = (k1 + k2*a_H^n_acid)*|1 - Omega^m|^n of one rate mineral at the
+    // current Newton iterate. They depend on the mineral and the iterate only, not on the row j
+    // or the column q of F and J, so update_rate_law_factors() computes them once per evaluation
+    // of newton_ah_log(). Each factor is a leading sub-product of the original expression in
+    // calc_F_sup_min()/calc_jacobi_sup_min(), so the results are the same bits as before.
+    struct RateLawFactors
+    {
+        double dt_sgn{0.0};          // dt*sgn, sgn = +1 if SI < 0 (dissolution), -1 otherwise
+        double rate_constant{0.0};   // k1 + k2*a_H^n_acid
+        double affinity_pow_n{0.0};  // |1 - 10^(SI*m)|^n (residual form of Omega^m)
+        double d_dh_factor{0.0};     // -k2*n_acid*a_H^n_acid*|1 - Omega^m|^n, times dh in J
+        double d_dd_factor{0.0};     // rate_constant*|1 - Omega^m|^(n-1)*m*n*Omega^m, times dd in J
+        bool omega_pow_below_one{false};  // Omega^m < 1: sign of d|1 - Omega^m|/dOmega^m in J
+    };
+    std::vector<RateLawFactors> rate_law_factors_;  // One entry per rate mineral, sized once
+
     bool solve_chemistry();
 
     void newton_ah_log(const RealVec& x, RealVec& Fchem, double** jacobi);
+    void update_rate_law_factors();
     void mass_balance();
     double f_pH_charge_balance(double x);
 
