@@ -1411,7 +1411,9 @@ BasVec* BasVec::convert_nlin_rate_equations_to_equilibrium(const double* cmin)
             }
             else
             {
-                if ( ((i - ICS_->size_sup_min_) >= 0) || ( (i - ICS_->size_sup_min_) < ICS_->size_rock_ ) )
+                // Both bounds of c_buffer_ (pyFlow D-47: with || the first half, always true in
+                // this branch, made the error exit unreachable).
+                if ( ((i - ICS_->size_sup_min_) >= 0) && ( (i - ICS_->size_sup_min_) < ICS_->size_rock_ ) )
                 {
                     ICS_->c_buffer_[i - ICS_->size_sup_min_] = ICS_->c_mineral_[i];
                 }
