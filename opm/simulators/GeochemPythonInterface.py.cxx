@@ -28,6 +28,7 @@
 
 #include <opm/simulators/geochemistry/StandaloneSolvers.hpp>
 #include <opm/simulators/geochemistry/IO/InputFileHandler.hpp>
+#include <opm/simulators/geochemistry/TransportCellChemistry.hpp>
 
 void exportSolver(py::module& m)
 {
@@ -46,4 +47,5 @@ PYBIND11_MODULE(project4py, m)
 {
     py::add_ostream_redirect(m, "ostream_redirect");
     exportSolver(m);
+    export_TransportCellChemistry(m);
 }

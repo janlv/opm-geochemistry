@@ -139,6 +139,53 @@ std::vector<std::string> CGeoChemIF::GetSurfNames() const
     return ICS_full_->surf_name_;
 }
 
+/** Moles of each basis species in one mole of each mineral, M[mineral][basis species], in the order
+ *  of GetMineralNames() (rate minerals first, then buffers, as pos_min_) and of
+ *  ICS_full_->basis_species_name_ (the order of the ctot vector solve() takes).
+ *
+ *  Read from the mineral table SM_mineral_ through pos_min_ (local mineral index -> row) and pos_
+ *  (local basis index -> column), the coefficients the solver's own mass balance uses
+ *  (GCSolver::add_F_rock_min, calc_F_sup_min) and the same indexing as
+ *  GeochemicalSolutionsManager::get_vchem. Dissolving n moles of mineral j adds n * M[j][i] to the
+ *  total of basis species i: calcite (CaCO3 + H+ = Ca+2 + HCO3-) has +1 for Ca and HCO3 and -1 for
+ *  H. A caller that limits dissolution by the inventory it holds (pyFlow's inventory_frame:
+ *  pore_volume) uses it to put a mineral's whole amount into the water. Read-only; no solve changes. */
+std::vector<std::vector<double>> CGeoChemIF::GetMineralStoichiometry() const
+{
+    const std::size_t no_minerals = ICS_full_->mineral_name_.size();
+    const std::size_t no_basis = ICS_full_->basis_species_name_.size();
+    std::vector<std::vector<double>> stoichiometry(no_minerals, std::vector<double>(no_basis, 0.0));
+    if (!ICS_full_->SM_mineral_)
+    {
+        return stoichiometry;
+    }
+    const auto& M = ICS_full_->SM_mineral_->M_;
+    for (std::size_t j = 0; j < no_minerals; ++j)
+    {
+        for (std::size_t i = 0; i < no_basis; ++i)
+        {
+            stoichiometry[j][i] = M[ICS_full_->pos_min_[j]][ICS_full_->pos_[i]];
+        }
+    }
+    return stoichiometry;
+}
+
+/** Charge number z of each basis species (H+ +1, HCO3- -1, SO4-2 -2, Ca+2 +2, ...), in the order of
+ *  ICS_full_->basis_species_name_. Read from the basis-species table SM_basis_ through pos_ (local
+ *  basis index -> row of SM_basis_), the same charges the charge balance and the diffuse layer use,
+ *  so species added with BASIS_SPECIES are covered. Ion exchangers and surface complexes keep
+ *  their charge in scharge_; charge_ holds the aqueous charge, which is what this returns. */
+std::vector<double> CGeoChemIF::GetBasisSpeciesCharges() const
+{
+    const auto& names = ICS_full_->basis_species_name_;
+    std::vector<double> charges(names.size());
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        charges[i] = ICS_full_->SM_basis_->charge_[ICS_full_->pos_[i]];
+    }
+    return charges;
+}
+
 double CGeoChemIF::GetSurfaceArea() const
 {
     return ICS_full_->SA_;

@@ -109,6 +109,16 @@ set(GEOCHEM_OPM_PUBLIC_HEADER_FILES
     opm/simulators/geochemistry/OpmGeoChemInterface.hpp
 )
 
+# Compiled into the Python module project4py only (python/CMakeLists.txt), not into the core
+# library: these classes take and return Python objects, and the core stays free of pybind11.
+set(GEOCHEM_PYTHON_SOURCE_FILES
+    opm/simulators/geochemistry/TransportCellChemistry.cpp
+)
+
+set(GEOCHEM_PYTHON_HEADER_FILES
+    opm/simulators/geochemistry/TransportCellChemistry.hpp
+)
+
 set(GEOCHEM_STANDALONE_EXAMPLE_SOURCE_FILES
     examples/GeoChemX.cpp
     examples/ThermoX.cpp

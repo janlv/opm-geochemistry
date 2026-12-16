@@ -19,6 +19,7 @@ foreach(CURRENT_FILE ${ALL_REFERENCE_CASES})
 endforeach()
 
 set(CATCH2_SOURCE_FILES
+    test_basis_charges.cpp
     test_brent.cpp
     test_cubicrootsolver.cpp
     test_equilibrium_solver.cpp
@@ -29,6 +30,7 @@ set(CATCH2_SOURCE_FILES
     test_input_json.cpp
     test_integration_for_diffuse_layer.cpp
     test_linear_algebra.cpp
+    test_mineral_stoichiometry.cpp
     test_parse_chemistry.cpp
     test_regular_mineral_basis.cpp
     test_string_functions.cpp

@@ -86,6 +86,11 @@ class CGeoChemIF
     [[nodiscard]] std::vector<std::string> GetBasisSpeciesNames() const;
     [[nodiscard]] std::vector<std::string> GetIONames() const;
     [[nodiscard]] std::vector<std::string> GetSurfNames() const;
+    // Moles of each basis species per mole of each mineral, [mineral][basis species], in the
+    // orders of GetMineralNames() and ICS_full_->basis_species_name_.
+    [[nodiscard]] std::vector<std::vector<double>> GetMineralStoichiometry() const;
+    // Charge number z of each basis species, in the order of ICS_full_->basis_species_name_.
+    [[nodiscard]] std::vector<double> GetBasisSpeciesCharges() const;
 
     [[nodiscard]] double GetSurfaceArea() const;
     [[nodiscard]] double GetDiffusionLayer() const;
