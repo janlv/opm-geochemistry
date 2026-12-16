@@ -174,6 +174,21 @@ class CGeoChemIF
     GeochemicalSolutionsManager solutions_manager_{};
     std::vector<double> val_log_;
 
+    /** Counters of what SolveChem_I() did, read by TransportCellChemistry::statistics().
+     *  Only integer increments; they never change a numerical result.
+     *  They are reset by the subclass that reads them (TransportCellChemistry::initialize()). */
+    struct SolveChemCounters
+    {
+        // Calls of GCS_->SolveChem_ST(). One call of SolveChem_I() can run the solver more
+        // than once when the mineral-combination loop moves to a new key; each run counts.
+        std::size_t solver_runs{0};
+        // Runs of the above whose mass balance did not converge, read right after each run.
+        std::size_t not_converged{0};
+        // Splay-tree look-ups (interpolate > 0) that found the key, so no solver run.
+        std::size_t tree_hits{0};
+    };
+    SolveChemCounters solve_chem_counters_{};
+
     std::vector<double> c_old_;
     std::vector<double> dc_min_;
     std::vector<double> c_flux_;

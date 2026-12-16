@@ -371,7 +371,21 @@ void CGeoChemIF::SolveChem_I(double* ctot,
                     val_log_.data()
                 );
 
+                // The convergence flag belongs to the run just made, so it is read here.
+                // Note: this branch does not act on the flag; a non-converged result
+                // (zero deltas; the pH, sigma and psi slots keep what val_log_ held,
+                // zero on the first pass) is stored in the tree like any other and
+                // replayed by later hits.
+                ++solve_chem_counters_.solver_runs;
+                if (!GCS_->massBalanceHasConverged()) ++solve_chem_counters_.not_converged;
+
                 st_tmp.insertValues(new_mineral_key, val_log_.data());
+            }
+            else
+            {
+                // Table hit: no solver run, so GCS_->massBalanceHasConverged() still
+                // describes an earlier run and is not read.
+                ++solve_chem_counters_.tree_hits;
             }
             tn_tmp = st_tmp.root();
             new_key = tn_tmp->mineral_combination_key_;
@@ -389,8 +403,11 @@ void CGeoChemIF::SolveChem_I(double* ctot,
                 val_log_.data()
             );
 
+            // Every pass of this branch runs the solver, so the flag is always fresh here.
+            ++solve_chem_counters_.solver_runs;
             if (!GCS_->massBalanceHasConverged())
             {
+                ++solve_chem_counters_.not_converged;
                 for (int i = 0; i < sizeb; ++i)     ctot[i]     = c_old_[i];
                 for (int i = 0; i < sizem; ++i)     ctot_min[i] = 0.0;
                 return;
