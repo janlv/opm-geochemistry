@@ -82,6 +82,9 @@ GCSolver::GCSolver(GeoLogger* logger, BasVec* Vchem, int sizeB, int sizeM, int M
     Jacobi_dum_ = allocateMemoryForMatrix(MaxSizeBasis+1);
 
     wksp_linalg_.resize(MaxSizeBasis+1);
+
+    // Rate minerals are rows of SM_mineral, so their number is at most MaxSizeMin
+    rate_law_factors_.resize(MaxSizeMin);
 }
 
 GCSolver::~GCSolver()
@@ -651,6 +654,14 @@ void GCSolver::newton_ah_log(const RealVec& x, RealVec& Fchem, double** jacobi)
     for(int i=0; i < SM_all.noRows_; ++i)
     {
         smpow_[i] = POW10(SM_all.log_m_[i]);  // n = 10^log_SM_all_m
+    }
+
+    // Saturation index and rate-law factors of the rate minerals, once per evaluation: the
+    // activities of the iterate are final here, and calc_F_sup_min() and calc_jacobi_sup_min()
+    // below read them for every row j (and column q).
+    if (Vchem_->size_sup_min_ > 0)
+    {
+        update_rate_law_factors();
     }
 
     // Amount dissolved of rock-buffered minerals
@@ -1259,9 +1270,44 @@ void GCSolver::calc_F_spec(int j, int pos, const RealVec& mpow, const RealVec& s
  * * NB: If rate equations are changed, remember to modify ChemBasVec::update_mineral_concentrations_kinetics() as well.
  *
  *   c_tot_calc = m_i + sum_j mu_ij n_i + e.q. minerals - (k_1+k_2*a_H)*(1-omega^m)^n
- *   F_j = c_tot-c_tot_calc */
+ *   F_j = c_tot-c_tot_calc
+ *
+ *   The saturation index and the rate-law factors come from update_rate_law_factors(). */
 void GCSolver::calc_F_sup_min(int j, int pos_j, RealVec& Fchem)
 {
+    for(int i=0; i < Vchem_->size_sup_min_; ++i)
+    {
+        const int posi = Vchem_->pos_sup_min_[i];
+        const RateLawFactors& f = rate_law_factors_[i];
+        const double stoichiometric_coefficient = Vchem_->ICS_->SM_mineral_->M_[posi][pos_j];
+
+        // dt*sgn*nu_ij*(k1 + k2*a_H^n_acid)*|1 - Omega^m|^n, multiplied left to right as before
+        Fchem[j+1] += f.dt_sgn*stoichiometric_coefficient*f.rate_constant*f.affinity_pow_n;
+    }
+}
+
+/**
+ * Saturation index and rate-law factors of every rate mineral at the current iterate, stored in
+ * rate_law_factors_ for calc_F_sup_min() and calc_jacobi_sup_min(). Called once per evaluation of
+ * newton_ah_log(), after the activities of the iterate are set: before, each call of those two
+ * routines (one per row j, and per column q in J) recomputed the same powers.
+ *
+ * Rate law, as the amount released to the water over dt (negative when the mineral precipitates),
+ * added to F_j with the stoichiometric coefficient nu_ij:
+ *   r = dt*sgn*(k1 + k2*a_H^n_acid)*|1 - Omega^m|^n,  Omega = IAP/K = 10^SI,  sgn = +1 if SI < 0.
+ * Its derivative with respect to log10 of basis species q, without the factor ln(10) that
+ * calc_jacobi_sup_min() applies (dOmega^m/dlog10(z) = ln(10)*z*dOmega^m/dz):
+ *   dr = dt*sgn*( -k2*n_acid*a_H^n_acid*|1 - Omega^m|^n*dh
+ *                 + (k1 + k2*a_H^n_acid)*|1 - Omega^m|^(n-1)*m*n*Omega^m*dd ),
+ * dd = d SI/dlog10(m_q), dh = d log10(a_H)/dlog10(m_q), added if Omega^m < 1, else subtracted.
+ * The residual keeps its form 10^(SI*m) of Omega^m and the Jacobian pow(10^SI, m); the two differ
+ * in the last bits and each is kept as it was.
+ */
+void GCSolver::update_rate_law_factors()
+{
+    ChemTable& SM_mineral = *Vchem_->ICS_->SM_mineral_;
+    assert(Vchem_->size_sup_min_ <= static_cast<int>(rate_law_factors_.size()));
+
     const double aH = POW10(Vchem_->log_a_[Vchem_->pos_pH_]);
 
     for(int i=0; i < Vchem_->size_sup_min_; ++i)
@@ -1270,26 +1316,35 @@ void GCSolver::calc_F_sup_min(int j, int pos_j, RealVec& Fchem)
 
         // Calculate saturation index, log(IAP/K):
         double SI = 0.0;
-        for(int k=0; k < Vchem_->ICS_->SM_mineral_->noColumns_; ++k)
+        for(int k=0; k < SM_mineral.noColumns_; ++k)
         {
-            SI += Vchem_->ICS_->SM_mineral_->M_[posi][k]*Vchem_->log_a_[k];
+            SI += SM_mineral.M_[posi][k]*Vchem_->log_a_[k];
         }
-        SI -= Vchem_->ICS_->SM_mineral_->logK_[posi];
-        SI -= Vchem_->ICS_->SM_mineral_->log_af_[posi];
+        SI -= SM_mineral.logK_[posi];
+        SI -= SM_mineral.log_af_[posi];
 
-        Vchem_->ICS_->SM_mineral_->log_a_[posi] = SI;
-        Vchem_->ICS_->SM_mineral_->log_m_[posi] = SI-Vchem_->ICS_->SM_mineral_->log_g_[posi];
+        // calc_jacobi_sup_min() and the post-processing read the SI from here
+        SM_mineral.log_a_[posi] = SI;
+        SM_mineral.log_m_[posi] = SI-SM_mineral.log_g_[posi];
 
         const double sgn = (SI < 0) ? 1. : -1.;
-        const double k1_T = Vchem_->rate_laws_[i].k1_;
-        const double k2_T = Vchem_->rate_laws_[i].k2_;
+        const double k1 = Vchem_->rate_laws_[i].k1_;
+        const double k2 = Vchem_->rate_laws_[i].k2_;
         const double m = Vchem_->rate_laws_[i].m_;
         const double n = Vchem_->rate_laws_[i].n_;
         const double n_acid = Vchem_->rate_laws_[i].n_acid_;
-        const double stoichiometric_coefficient = Vchem_->ICS_->SM_mineral_->M_[posi][pos_j];
 
-        // Note: Omega = 10^SI is the saturation state
-        Fchem[j+1] += dt_*sgn*stoichiometric_coefficient*(k1_T + k2_T*pow(aH, n_acid))*pow(fabs(1.-POW10(SI*m)), n);
+        const double aH_pow = pow(aH, n_acid);
+        const double omega = POW10(SI); // IAP/K (saturation state)
+        const double omega_pow = pow(omega, m);
+
+        RateLawFactors& f = rate_law_factors_[i];
+        f.dt_sgn = dt_*sgn;
+        f.rate_constant = k1 + k2*aH_pow;
+        f.affinity_pow_n = pow(fabs(1.-POW10(SI*m)), n);
+        f.d_dh_factor = -k2*n_acid*aH_pow*pow(fabs(1.0-omega_pow), n);
+        f.d_dd_factor = f.rate_constant * pow(fabs(1.0-omega_pow), n-1.0)*m*n*omega_pow;
+        f.omega_pow_below_one = (omega_pow < 1);
     }
 }
 
@@ -1443,10 +1498,9 @@ void GCSolver::calc_jacobi_rock_min(int j, int q, double** jacobi, double** jac_
     jacobi[j+1][q+1] -= g_tmp_q;
 }
 
+/** Rate-mineral terms of J; the rate-law factors come from update_rate_law_factors(). */
 void GCSolver::calc_jacobi_sup_min(int j, int pos, int q, int pos_q, double** jacobi) const
 {
-    const double aH = POW10(Vchem_->log_a_[Vchem_->pos_pH_]);
-
     double g_tmp_q = 0.0;
 
     for(int i=0; i < Vchem_->size_sup_min_; ++i)
@@ -1471,25 +1525,17 @@ void GCSolver::calc_jacobi_sup_min(int j, int pos, int q, int pos_q, double** ja
             dh = 0.0;
         }
 
-        const double k1 = Vchem_->rate_laws_[i].k1_;
-        const double k2 = Vchem_->rate_laws_[i].k2_;
-        const double m = Vchem_->rate_laws_[i].m_;
-        const double n = Vchem_->rate_laws_[i].n_;
-        const double n_acid = Vchem_->rate_laws_[i].n_acid_;
-
-        const double SI = Vchem_->ICS_->SM_mineral_->log_a_[pos_i]; // log10(IAP/K)
-        const double omega = POW10(SI); // IAP/K (saturation state)
-        const double omega_pow = pow(omega, m);
-
-        const double sgn = (SI < 0) ? 1.0 : -1.0;
+        const RateLawFactors& f = rate_law_factors_[i];
         const double stoichiometric_coefficient = Vchem_->ICS_->SM_mineral_->M_[pos_i][pos];
 
         // Note: Uses that dOmega^m/dlog10(z) = ln(10)*z*dOmega^m/dz.
-        const double d_dh = -k2*n_acid*pow(aH, n_acid)*pow(fabs(1.0-omega_pow), n)*dh;
-        const double d_dd = (k1 + k2*pow(aH, n_acid)) * pow(fabs(1.0-omega_pow), n-1.0)*m*n*omega_pow*dd;
-        const double derivative = dt_*sgn*stoichiometric_coefficient*(d_dh + d_dd);
+        // The stored factors are the leading sub-products of the former expressions
+        // -k2*n_acid*a_H^n_acid*|1-Omega^m|^n*dh and (k1+k2*a_H^n_acid)*|1-Omega^m|^(n-1)*m*n*Omega^m*dd
+        const double d_dh = f.d_dh_factor*dh;
+        const double d_dd = f.d_dd_factor*dd;
+        const double derivative = f.dt_sgn*stoichiometric_coefficient*(d_dh + d_dd);
 
-        if(omega_pow < 1) g_tmp_q += derivative;
+        if(f.omega_pow_below_one) g_tmp_q += derivative;
         else g_tmp_q -= derivative;
     }
 
