@@ -866,7 +866,10 @@ void CGeoChemIF::equilibrate_solution(InitChem* ICS,
             Vp->write_gas_phase_solution(case_name + "_gas_phase.out");
         }
 
-        GCS_->write_convergence_status("converged.txt", converged);
+        // The local GCS, as the note above says: the member GCS_ is nullptr when
+        // EquilibriumSolver::solve() gets here (a member call on nullptr, found by UBSan). The
+        // function reads no solver member, so the file written is the same.
+        GCS->write_convergence_status("converged.txt", converged);
     }
 
     Vp->write_info(basVecInfo);
