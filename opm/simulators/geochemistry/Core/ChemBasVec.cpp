@@ -1578,15 +1578,17 @@ void BasVec::set_temperature_for_equilibrium_reactions(hkf& HKF_EOS)
     ChemTable& SM_mineral = *ICS_->SM_mineral_;
     ChemTable& SM_all = *ICS_->SM_all_;
 
+    update_dG(HKF_EOS, ti, pi);
+    update_logK(HKF_EOS, ti);
+
+    // T_curr_ and P_curr_ mark the state the logK values belong to (new_temperature() and
+    // new_pressure() skip this update when they match). They are set after update_dG(), which
+    // throws for a temperature or pressure outside the water model's range, so that a repeated
+    // call with the same bad input throws again instead of reusing the previous logK values.
     SM_mineral.T_curr_ = ti;
     SM_mineral.P_curr_ = pi;
     SM_all.T_curr_ = ti;
     SM_all.P_curr_ = pi;
-
-
-
-    update_dG(HKF_EOS, ti, pi);
-    update_logK(HKF_EOS, ti);
 
     // Debye-Huckel
     static constexpr double CAdh[] = { 0.51, -1.154, 35.697, -182.023, 346.528 };
