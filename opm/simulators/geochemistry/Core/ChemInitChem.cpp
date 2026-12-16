@@ -46,13 +46,22 @@ InitChem::InitChem(_constructor_tag,
 
     if( db_changes_made_by_user.size() > 0)
     {
-        std::cout << "Reading user changes to the default geochemical database...\n";
+        if (PRINT_DEBUG_CHEM_ > DebugInfoLevel::NONE)
+        {
+            std::cout << "Reading user changes to the default geochemical database...\n";
+        }
         read_geochemical_database(db_changes_made_by_user);
     }
 
-    std::cout << "Initializing database..." << std::endl;
+    if (PRINT_DEBUG_CHEM_ > DebugInfoLevel::NONE)
+    {
+        std::cout << "Initializing database..." << std::endl;
+    }
     init_chemistry_hkf();
-    std::cout << "Initialization done!" << std::endl;
+    if (PRINT_DEBUG_CHEM_ > DebugInfoLevel::NONE)
+    {
+        std::cout << "Initialization done!" << std::endl;
+    }
 
     // Need to update relative positions at the end (if applicable)
     if (ICS_full) set_relative_position_and_mineral_conc(*ICS_full);
