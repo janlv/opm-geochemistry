@@ -24,6 +24,8 @@
 #include <opm/simulators/geochemistry/Core/ChemInitChem.h>
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 
 // CONSTRUCTORS
 
@@ -355,7 +357,8 @@ bool InitChem::includes_surface_complexes() const
 
 double InitChem::compute_rock_density(double porosity) const
 {
-    bool error = false;
+    // Every inconsistency found below, one line each; thrown together at the end.
+    std::string errors;
 
     // Along the way, checks input mineral weight fractions for consistency
     double tot_wt_frac_minerals = 0.0;
@@ -374,13 +377,11 @@ double InitChem::compute_rock_density(double porosity) const
         const double wt_frac = c_mineral_[i_buf];
         if(wt_frac < 0 || wt_frac > 1.0)
         {
-            fmt::print("Error: Weight fraction of mineral {} must be in the range [0, 1].\n", name_of_buffer);
-            error = true;
+            errors += fmt::format("Weight fraction of mineral {} must be in the range [0, 1].\n", name_of_buffer);
         }
         if(wt_frac > 0 && porosity == 1.0)
         {
-            fmt::print("Error: Cannot have minerals in the core when the porosity is equal to unity!\n");
-            error = true;
+            errors += fmt::format("Cannot have mineral {} in the core when the porosity is equal to unity.\n", name_of_buffer);
         }
 
         if(wt_frac > 0.0)
@@ -397,10 +398,16 @@ double InitChem::compute_rock_density(double porosity) const
 
     if(tot_wt_frac_minerals > 1.0)
     {
-        fmt::print("Invalid weight-fraction of minerals in core, cannot sum to more than unity.\n");
-        error = true;
+        errors += "Invalid weight-fraction of minerals in core, cannot sum to more than unity.\n";
     }
-    if(error) std::exit(-1);
+    // Throw, not exit(): this runs inside a library (TransportCellChemistry.initialize() called
+    // from Python, the OPM coupling), where exit() ends the host process without a trace. The
+    // caller gets the reason; pybind11 turns std::invalid_argument into a Python ValueError.
+    if(!errors.empty())
+    {
+        errors.pop_back();  // the last newline
+        throw std::invalid_argument("InitChem::compute_rock_density(): " + errors);
+    }
 
     static constexpr double average_rock_density = 2700.; // kg/m^3
     tot_volume_minerals += (1.0-tot_wt_frac_minerals) / average_rock_density;
