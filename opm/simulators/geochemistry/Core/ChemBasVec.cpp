@@ -27,6 +27,106 @@
 
 #include <cmath>
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace
+{
+/**
+ * Whether the square matrix SM.M_[rows[i]][cols[j]] (i, j < n) is regular (non-singular), by
+ * Gaussian elimination with partial pivoting. The entries are stoichiometric coefficients (small
+ * integers or simple fractions), so a pivot below 1e-10 times the largest entry is a zero: such a
+ * matrix is exactly singular, not merely ill-conditioned.
+ *
+ * invert_matrix() cannot be used as this test: ludcmp() replaces a zero pivot by 1.0e-20, so for a
+ * singular matrix of unit coefficients the determinant comes out as exactly +-1e-20, which passes
+ * its "fabs(determinant) < 1e-20" check, and the "inverse" holds entries of 1e20.
+ */
+bool stoichiometric_submatrix_is_regular(const ChemTable& SM, const int* rows, const int* cols, int n)
+{
+    std::vector<double> a(static_cast<std::size_t>(n) * n);
+    double scale = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        for (int j = 0; j < n; ++j)
+        {
+            a[i * n + j] = SM.M_[rows[i]][cols[j]];
+            scale = std::max(scale, std::fabs(a[i * n + j]));
+        }
+    }
+    const double tol = 1.0e-10 * scale;
+    for (int k = 0; k < n; ++k)
+    {
+        int p = k;
+        for (int i = k + 1; i < n; ++i)
+        {
+            if (std::fabs(a[i * n + k]) > std::fabs(a[p * n + k])) p = i;
+        }
+        if (!(std::fabs(a[p * n + k]) > tol)) return false;
+        for (int j = 0; j < n; ++j) std::swap(a[k * n + j], a[p * n + j]);
+        for (int i = k + 1; i < n; ++i)
+        {
+            const double f = a[i * n + k] / a[k * n + k];
+            for (int j = k; j < n; ++j) a[i * n + j] -= f * a[k * n + j];
+        }
+    }
+    return true;
+}
+
+/**
+ * Picks one basis species (column) per supersaturated mineral such that, together with the fixed
+ * columns of the rock buffers, the square stoichiometric sub-matrix is regular.
+ *
+ * rows/cols are pos_min_/pos_min_bas_ of a BasVec: the size_sup supersaturated minerals first,
+ * then the size_rock rock buffers. The buffers' columns are kept (they are the basis species the
+ * solver switches out, pos_rock_). Each supersaturated mineral, in order, takes the lowest column
+ * index that holds a non-zero coefficient of that mineral, is not in `never` and not taken yet
+ * (the tie rule of assign_basis2mineral()), skipping a column that would leave the minerals
+ * chosen so far with a singular sub-matrix.
+ *
+ * @return false, with cols unchanged, if the buffers alone are singular or a mineral has no such
+ *         column left; true with the new columns written to cols[0, size_sup) otherwise.
+ */
+bool select_regular_mineral_basis(const ChemTable& SM, const int* rows, int* cols, int size_sup,
+                                  int size_rock, const std::vector<int>& never)
+{
+    std::vector<int> r;
+    std::vector<int> c;
+    r.reserve(size_sup + size_rock);
+    c.reserve(size_sup + size_rock);
+    for (int i = 0; i < size_rock; ++i)
+    {
+        r.push_back(rows[size_sup + i]);
+        c.push_back(cols[size_sup + i]);
+    }
+    if (!stoichiometric_submatrix_is_regular(SM, r.data(), c.data(), size_rock)) return false;
+
+    std::vector<int> chosen(size_sup, -1);
+    for (int i = 0; i < size_sup; ++i)
+    {
+        r.push_back(rows[i]);
+        for (int col = 0; col < SM.noColumns_; ++col)
+        {
+            if (SM.M_[rows[i]][col] == 0.0) continue;
+            if (std::find(never.begin(), never.end(), col) != never.end()) continue;
+            if (std::find(c.begin(), c.end(), col) != c.end()) continue;
+            c.push_back(col);
+            if (stoichiometric_submatrix_is_regular(SM, r.data(), c.data(), static_cast<int>(r.size())))
+            {
+                chosen[i] = col;
+                break;
+            }
+            c.pop_back();
+        }
+        if (chosen[i] < 0) return false;
+    }
+    for (int i = 0; i < size_sup; ++i) cols[i] = chosen[i];
+    return true;
+}
+}  // namespace
+
 BasVec* BasVec::createFromInitChem(InitChem* ICS)
 {
     return new BasVec(ICS);
@@ -343,6 +443,35 @@ BasVec::BasVec(InitChem* ICS_in)
         {
             pos_min_[size_sup_min_ + i] = pos_buffer_[i];
             pos_min_bas_[size_sup_min_ + i] = pos_rock_[i];
+        }
+
+        // sm_min_ is the inverse of the transposed stoichiometric matrix of these minerals,
+        // restricted to one basis species per mineral (pos_min_bas_). The lookup-table path of
+        // CGeoChemIF::SolveChem_I stores only the change of the water per table entry and gets the
+        // mineral change from it here (update_ctot_and_ctot_mineral: dm = sm_min_ * dc over the
+        // chosen species). assign_basis2mineral() gives each mineral its own species but does not
+        // check that this square matrix is regular. Without charge balance H+ is a candidate, and
+        // e.g. with anhydrite, calcite and magnesite it gives anhydrite Ca+2, calcite H+ and
+        // magnesite HCO3-: calcite (Ca+2 + HCO3- - H+) and magnesite (Mg+2 + HCO3- - H+) both
+        // read (-1, +1) on (H+, HCO3-), the matrix is singular, invert_matrix() does not notice
+        // (see stoichiometric_submatrix_is_regular), and sm_min_ holds 1e20 entries that turn the
+        // rounding residual of dH + dHCO3 (~1e-17) into mineral changes of 1e3-1e4 per call, equal
+        // and opposite for calcite and magnesite.
+        //
+        // In that case only, the species are chosen again so the matrix is regular. pos_min_bas_
+        // serves sm_min_ alone; pos_sup_bas_ and pos_rock_ (the solver's basis switching and the
+        // equilibrium BasVec of convert_nlin_rate_equations_to_equilibrium) are not changed. Any
+        // regular choice returns the same mineral change for a water change made by these
+        // minerals, so where the first choice is regular nothing changes.
+        if (!stoichiometric_submatrix_is_regular(SM_mineral, pos_min_.data(), pos_min_bas_.data(), size_min_))
+        {
+            // The species assign_basis2mineral() never couples to a mineral.
+            std::vector<int> never{pos_water_};
+            if (charge_balance_) never.push_back(pos_pH_);
+            if (pos_exp_ > -1) never.push_back(pos_exp_);
+            // When no regular choice is found the first one stays (the behaviour before).
+            select_regular_mineral_basis(SM_mineral, pos_min_.data(), pos_min_bas_.data(),
+                                         size_sup_min_, size_rock_, never);
         }
         sm_min_ = allocateMemoryForMatrix(size_min_);
         update_sm_buf(size_min_, pos_min_.data(), pos_min_bas_.data(), sm_min_);
