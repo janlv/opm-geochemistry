@@ -466,12 +466,16 @@ void CGeoChemIF::AddPhases(const PairOfPhaseNamesAndTypes& names_and_types, cons
     const std::size_t max_no_solutions = geoChemPhases_.phaseSize(GeochemicalPhaseType::AQUEOUS_SOLUTION);
     if (ICS_sol_.empty())
     {
-        ICS_sol_.reserve(max_no_solutions);
+        const std::size_t initial_capacity = std::max<std::size_t>(1, max_no_solutions);
+        ICS_sol_.reserve(initial_capacity);
+        ICS_sol_data_.reserve(initial_capacity);
     }
-    else if(ICS_sol_.size() == ICS_sol_.capacity())
+    else if (ICS_sol_.size() == ICS_sol_.capacity())
     {
-        std::cout << "CGeoChemIF::AddPhases(): Cannot add InitChem object, need excess capacity in vector to avoid move constructor...\n";
-        return;
+        const std::size_t current_capacity = std::max<std::size_t>(1, ICS_sol_.capacity());
+        const std::size_t new_capacity = current_capacity + std::max<std::size_t>(1, max_no_solutions);
+        ICS_sol_.reserve(new_capacity);
+        ICS_sol_data_.reserve(new_capacity);
     }
     else if(ICS_sol_.size() == max_no_solutions)
     {
