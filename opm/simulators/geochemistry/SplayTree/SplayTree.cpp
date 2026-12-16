@@ -245,19 +245,35 @@ void SplayTree::rotateRightChildOfRoot()
     root_->left_ = tmp;
 }
 
+/**
+ * Frees the subtree below node. Iterative, with no stack: a splay tree can be a chain as deep as
+ * its node count (keys inserted in order leave each old root as the only child of the new one),
+ * and the recursion this replaces would then overflow the call stack. The size limit of the
+ * lookup table (GeochemicalSolutionsManager::clearTrees()) frees trees of millions of nodes in a
+ * run. Each step either rotates the left child up (one more node on the right spine, nothing
+ * freed) or frees a node without a left child and goes on with its right child, so every node is
+ * visited a bounded number of times.
+ *
+ * nil_node_, header_ and new_node_ are freed by the destructor itself. new_node_ is never inside
+ * the tree when this runs (it is linked in only between SplayNewKey() and insertValues() or
+ * discardNewKey()); if it were, it is passed over and its right side still freed.
+ */
 void SplayTree::destroyTreeNode(TreeNode* node)
 {
-    if(!node)   return;
-    else if(node == nil_node_)
+    while (node && node != nil_node_)
     {
-        // We cannot delete the nil_node_ just yet...
-        return;
+        if (node->left_ && node->left_ != nil_node_)
+        {   // Rotate right: the left child becomes the subtree's root.
+            TreeNode* left = node->left_;
+            node->left_ = left->right_;
+            left->right_ = node;
+            node = left;
+        }
+        else
+        {
+            TreeNode* right = node->right_;
+            if (node != header_ && node != new_node_) delete node;
+            node = right;
+        }
     }
-    else if (node == header_ || node == new_node_)
-    {
-        return;  // We should never enter here...
-    }
-    destroyTreeNode(node->left_);
-    destroyTreeNode(node->right_);
-    delete node;
 }

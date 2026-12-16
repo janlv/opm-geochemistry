@@ -116,6 +116,12 @@ class InitChem
 
     int PRINT_DEBUG_CHEM_{DebugInfoLevel::NONE};
     int INTERPOLATE_{0};  // Splay tree resolution
+    // Lookup table (INTERPOLATE_ > 0) only. Width in bar of the linear pressure bins of the
+    // table's key; 0 leaves pressure out of the key (the key as it was before this option).
+    double TABLE_PRESSURE_BIN_BAR_{0.0};
+    // Largest number of stored solutions summed over all splay trees; when the total reaches
+    // it, every tree is emptied and the run goes on. 0 means no limit.
+    std::size_t TABLE_MAX_NODES_{0};
 
     bool REMOVE_ORGANIC_SPECIES{ true }; 
     bool charge_balance_{false};  // Calculate pH from charge balance?
