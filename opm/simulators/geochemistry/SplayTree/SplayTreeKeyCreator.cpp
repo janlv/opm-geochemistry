@@ -106,9 +106,12 @@ std::vector<int> SplayTreeKeyCreator::createKey(const double* c_bas, double dt, 
 
     new_key[no_basis_species_ + 1] = negative_floor_function(val_scale_lin_inv_[0] * temperature + 0.5);
 
+    // One key entry per mineral, from that mineral's own log activity (index i, in the order of
+    // ICS_full's minerals, like the solver's ctot_min). Reading log_a_min[0] for every mineral
+    // made two calls that differ only in the activity of mineral 1, 2, ... share a key.
     for (int i = 0; i < no_minerals_; ++i)
     {
-        new_key[no_basis_species_ + 2 + i] = negative_floor_function(val_scale_lin_inv_[i+1] * log_a_min[0] + 0.5);
+        new_key[no_basis_species_ + 2 + i] = negative_floor_function(val_scale_lin_inv_[i+1] * log_a_min[i] + 0.5);
     }
 
     return new_key;
