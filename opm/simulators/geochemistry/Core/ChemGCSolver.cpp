@@ -223,6 +223,16 @@ int GCSolver::SolveChem_ST(int key,
         }
     }
 
+    // The surface potential species E = exp(F psi / RT) is no input total, so the loop above
+    // leaves it at the previous solve's value. Start it at psi = 0, its value on a new BasVec,
+    // so that a solve depends only on what it is handed (pyFlow D-87: with a diffuse layer the
+    // charge-balance loop stops at a start-dependent point, up to 2.5e-5 in pH at chemtol 1e-8).
+    if (Vchem_->pos_exp_ > -1)
+    {
+        Vchem_->log_m_[Vchem_->pos_exp_] = 0.0;
+        Vchem_->log_a_[Vchem_->pos_exp_] = 0.0;
+    }
+
     Vchem_->update_ioxch_complex();
 
     for (int i = 0; i < ICSp->size_sup_min_; ++i)
