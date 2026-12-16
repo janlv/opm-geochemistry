@@ -1,0 +1,11 @@
+[build-system]
+requires = [
+    "setuptools>=61",
+    "wheel",
+    # 2.12 is the first pybind11 that supports NumPy 2: an older one computes wrong array strides
+    # under NumPy 2. setup.py hands this pybind11 to CMake, so that no older system copy is used.
+    "pybind11>=2.12",
+    # The top-level CMakeLists.txt requires CMake 3.23.
+    "cmake>=3.23"
+]
+build-backend = "setuptools.build_meta"
