@@ -36,6 +36,7 @@
 #include <numeric>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opm/simulators/geochemistry/Core/ChemInitChem.h>
@@ -170,6 +171,12 @@ class BasVec {
     std::vector<int> pos_rel_gas_;  // Pos. relative to pos_rock
 
     std::vector<int> phase_;  // = 0 water, 1=oil, 2=gas
+
+    // Only on the BasVec built by convert_nlin_rate_equations_to_equilibrium() (dt = 0): one
+    // {buffer row in SM_mineral_, index in the solver's mineral array} per rate mineral that it
+    // turned into a buffer. ICS_ does not list these buffers; see
+    // update_mineral_concentrations_equilibrium(). Empty on every other BasVec.
+    std::vector<std::pair<int, int>> converted_rate_minerals_;
 
     int pos_water_{-1};  // H2O
     int pos_pH_{-1};  // H+
