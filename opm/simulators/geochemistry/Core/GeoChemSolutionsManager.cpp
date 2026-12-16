@@ -63,7 +63,9 @@ std::size_t GeochemicalSolutionsManager::init(int splay_tree_resolution,
                                    const std::vector<std::string>& basis_species,
                                    const std::vector<std::string>& minerals,
                                    bool has_ion_exchange,
-                                   bool has_surface_complexes)
+                                   bool has_surface_complexes,
+                                   double pressure_bin_bar,
+                                   std::size_t max_nodes)
 {
     const auto max_no_basis_species = static_cast<int>(basis_species.size());
     const auto max_no_minerals      = static_cast<int>(minerals.size());
@@ -77,22 +79,14 @@ std::size_t GeochemicalSolutionsManager::init(int splay_tree_resolution,
         max_no_basis_species,
         max_no_minerals,
         has_ion_exchange,
-        has_surface_complexes
+        has_surface_complexes,
+        pressure_bin_bar
     );
 
-    sp_.clear();
-    if (splay_tree_resolution > 0)
-    {   // Allocate memory for splay trees
-        sp_.reserve(no_mineral_combinations_);
-        for (int i_min = 0; i_min < no_mineral_combinations_; ++i_min)
-        {
-            sp_.emplace_back(std::make_unique<SplayTree>(
-                i_min,
-                sp_key_creator_.keySize(),
-                sp_key_creator_.numberOfValuesToStore())
-            );
-        }
-    }
+    // 0 means no limit: the largest size_t, which tableIsFull() never reaches.
+    max_nodes_ = (max_nodes > 0) ? max_nodes : std::numeric_limits<std::size_t>::max();
+    table_clears_ = 0;
+    buildEmptyTrees();
 
     ICS_key_ = new InitChem*[no_basis_combinations_];
     Vchem_key_ = new BasVec**[no_basis_combinations_];
@@ -109,14 +103,45 @@ std::size_t GeochemicalSolutionsManager::init(int splay_tree_resolution,
     return sp_key_creator_.numberOfValuesToStore();
 }
 
+/** One empty splay tree per mineral combination (none when the table is off). */
+void GeochemicalSolutionsManager::buildEmptyTrees()
+{
+    sp_.clear();  // ~SplayTree() frees every node of the old trees
+    stored_solutions_ = 0;
+    if (sp_key_creator_.splayTreeResolution() > 0)
+    {   // Allocate memory for splay trees
+        sp_.reserve(no_mineral_combinations_);
+        for (int i_min = 0; i_min < no_mineral_combinations_; ++i_min)
+        {
+            sp_.emplace_back(std::make_unique<SplayTree>(
+                i_min,
+                sp_key_creator_.keySize(),
+                sp_key_creator_.numberOfValuesToStore())
+            );
+        }
+    }
+}
+
+/**
+ * Empties every tree when the table has reached its size limit (see tableIsFull()). Must be
+ * called between solves, never while a caller holds a node of a tree (SolveChem_I() calls it
+ * before its search). The trees are rebuilt as init() builds them; the counts of tree_totals()
+ * restart from 0, the solve counters of CGeoChemIF do not.
+ */
+void GeochemicalSolutionsManager::clearTrees()
+{
+    buildEmptyTrees();
+    ++table_clears_;
+}
+
 int GeochemicalSolutionsManager::splayTreeResolution() const
 {
     return sp_key_creator_.splayTreeResolution();
 }
 
-std::vector<int> GeochemicalSolutionsManager::createKey(const double* c_bas, double dt, double temperature, const double* log_a_min) const
+std::vector<int> GeochemicalSolutionsManager::createKey(const double* c_bas, double dt, double temperature, double pressure, const double* log_a_min) const
 {
-    return sp_key_creator_.createKey(c_bas, dt, temperature, log_a_min);
+    return sp_key_creator_.createKey(c_bas, dt, temperature, pressure, log_a_min);
 }
 
 void GeochemicalSolutionsManager::print_information() const

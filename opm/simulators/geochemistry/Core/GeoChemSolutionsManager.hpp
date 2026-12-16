@@ -24,6 +24,7 @@
 #ifndef GEO_CHEMICAL_SOLUTIONS_MANAGER_HPP
 #define GEO_CHEMICAL_SOLUTIONS_MANAGER_HPP
 
+#include <limits>
 #include <vector>
 
 #include <opm/simulators/geochemistry/Common/ChemGlobal.h>
@@ -48,14 +49,33 @@ class GeochemicalSolutionsManager
                      const std::vector<std::string>& basis_species,
                      const std::vector<std::string>& minerals,
                      bool has_ion_exchange,
-                     bool has_surface_complexes);
+                     bool has_surface_complexes,
+                     double pressure_bin_bar,
+                     std::size_t max_nodes);
 
     int splayTreeResolution() const;
 
+    // temperature in K, pressure in Pa.
     std::vector<int> createKey(const double* c_bas,
                                double dt,
                                double temperature,
+                               double pressure,
                                const double* log_a_min) const;
+
+    /**
+     * Size limit of the lookup table (pyFlow D-51). CGeoChemIF::SolveChem_I() asks tableIsFull()
+     * once per call, before it searches a tree, and calls clearTrees() when it is: every tree is
+     * emptied, as init() builds them, and the call and the run go on with an empty table. A
+     * cleared table costs only the solver runs that refill it; the stored solutions are a cache
+     * of solves, not state of the run. One comparison per call: with no limit (max_nodes 0)
+     * max_nodes_ is the largest size_t and the test is never true.
+     */
+    bool tableIsFull() const { return stored_solutions_ >= max_nodes_; }
+    void clearTrees();
+    // Called once per solution stored in any tree (SplayTree::insertValues()).
+    void solutionStored() { ++stored_solutions_; }
+    // Times clearTrees() emptied the table since init().
+    std::size_t tableClears() const { return table_clears_; }
 
     void print_information() const;
 
@@ -94,6 +114,14 @@ class GeochemicalSolutionsManager
 
     SplayTreeKeyCreator sp_key_creator_{};
     std::vector<SplayTreeUniquePtr> sp_;  // Indexed by mineral combination
+
+    // Size limit (see tableIsFull()): stored solutions summed over all trees since init() or the
+    // last clearing, the limit, and the number of clearings.
+    std::size_t stored_solutions_{0};
+    std::size_t max_nodes_{std::numeric_limits<std::size_t>::max()};
+    std::size_t table_clears_{0};
+
+    void buildEmptyTrees();
 
   private:
 

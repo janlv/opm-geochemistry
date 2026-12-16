@@ -328,8 +328,9 @@ void CGeoChemIF::SolveChem_I(double* ctot,
     int key;
 
     // Lookup table (interpolate > 0): one splay tree per mineral set, the set being the minerals
-    // the caller holds (ctot_min > 0), and nodes keyed by the binned water, dt, temperature and
-    // log activities. Only the tree of the CALLER's set is searched (st_caller, first pass). Its
+    // the caller holds (ctot_min > 0), and nodes keyed by the binned water, dt, temperature,
+    // pressure (when its bin width is above 0) and log activities. Only the tree of the CALLER's
+    // set is searched (st_caller, first pass). Its
     // node holds the water change of the whole solve, after every new supersaturated mineral the
     // solver seeded (SolveChem_ST writes ZERO_THRESHOLD into ctot_min and returns the new key),
     // and the key of the set the solve ended on, whose sm_min_ turns the water change into the
@@ -367,9 +368,16 @@ void CGeoChemIF::SolveChem_I(double* ctot,
         {
             if (st_caller == nullptr)
             {
+                // Size limit (pyFlow D-51): one comparison per call. At the limit every tree is
+                // emptied before this call's search, so no node is held across the clearing; the
+                // call then misses and the run refills the table as it goes.
+                if (solutions_manager_.tableIsFull()) solutions_manager_.clearTrees();
+
                 st_caller = solutions_manager_.get(key);
 
-                std::vector<int> st_key = solutions_manager_.createKey(ctot, dt, Vp->Temp_[gFluidPhase::WATER], log_a_min);
+                // Temperature and pressure as set on Vp above (K, Pa); pressure is an entry of
+                // the key only with a pressure bin width above 0 (SplayTreeKeyCreator).
+                std::vector<int> st_key = solutions_manager_.createKey(ctot, dt, Vp->Temp_[gFluidPhase::WATER], Vp->Pres_[gFluidPhase::WATER], log_a_min);
 
                 // Note: After the function call, st_key is in a moved-from state.
                 // After splaying, the new key is at the root. However, if the key
@@ -436,6 +444,7 @@ void CGeoChemIF::SolveChem_I(double* ctot,
                     continue;  // to the loop test
                 }
                 st_tmp.insertValues(key, val_log_.data());
+                solutions_manager_.solutionStored();
                 table_miss = false;  // filled; a later pass would only read it
             }
             tn_tmp = st_tmp.root();
@@ -615,7 +624,9 @@ void CGeoChemIF::allocate_memory_for_solver_and_splay_tree_etc()
         ICS_full_->get_all_basis_species(),
         ICS_full_->get_all_minerals(),
         ICS_full_->includes_ion_exchange(),
-        ICS_full_->includes_surface_complexes()
+        ICS_full_->includes_surface_complexes(),
+        ICS_full_->TABLE_PRESSURE_BIN_BAR_,
+        ICS_full_->TABLE_MAX_NODES_
     );
 
     val_log_.resize(no_values_to_store, 0.0);

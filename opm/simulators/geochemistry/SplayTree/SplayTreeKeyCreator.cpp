@@ -33,16 +33,20 @@ SplayTreeKeyCreator::SplayTreeKeyCreator(
     int max_no_basis_species,
     int max_no_minerals,
     bool has_ion_exchange,
-    bool has_surface_complexes
+    bool has_surface_complexes,
+    double pressure_bin_bar
 )
 : no_basis_species_(max_no_basis_species)
 , no_minerals_(max_no_minerals)
 , num_key_log_(max_no_basis_species + 1)
 , num_key_lin_(max_no_minerals + 1)
-, num_key_(max_no_basis_species + max_no_minerals + 2)
+, num_key_(max_no_basis_species + max_no_minerals + 2 + (pressure_bin_bar > 0.0 ? 1 : 0))
 , splay_tree_resolution_(splay_tree_resolution)
 , log_bin_width_(std::pow(10.0, 1.0 / splay_tree_resolution))
 , lin_interval_length_(1.0)
+, has_pressure_entry_(pressure_bin_bar > 0.0)
+// 1 bar = 1e5 Pa; the solver's pressure is in Pa.
+, inv_pressure_bin_pa_(pressure_bin_bar > 0.0 ? 1.0 / (1.0e5 * pressure_bin_bar) : 0.0)
 {
     inv_log10_of_log_bin_width_ = 1.0 / std::log10(log_bin_width_);
 
@@ -92,26 +96,52 @@ int SplayTreeKeyCreator::numberOfValuesToStore() const
     return no_stored_values_;
 }
 
-std::vector<int> SplayTreeKeyCreator::createKey(const double* c_bas, double dt, double temperature, const double* log_a_min) const
+/** The log bin of a positive value; ZERO_BIN and NEGATIVE_BIN otherwise (see the header). */
+int SplayTreeKeyCreator::log_bin(double scaled_value) const
+{
+    if (scaled_value > 0.0)
+    {
+        return negative_floor_function(inv_log10_of_log_bin_width_ * std::log10(scaled_value));
+    }
+    return (scaled_value == 0.0) ? ZERO_BIN : NEGATIVE_BIN;  // NaN fails both tests: NEGATIVE_BIN
+}
+
+std::vector<int> SplayTreeKeyCreator::createKey(const double* c_bas,
+                                                double dt,
+                                                double temperature,
+                                                double pressure,
+                                                const double* log_a_min) const
 {
     std::vector<int> new_key;
     new_key.resize(num_key_);
 
-    // Note: Zero values are evaluated to -inf (e.g., relevant when dt==0).
+    // A total or dt of exactly 0 (dt = 0 is an equilibration) gets ZERO_BIN, not log10(0) = -inf
+    // cast to int (D-50).
     for (int i = 0; i < no_basis_species_; ++i)
     {
-        new_key[i] = negative_floor_function(inv_log10_of_log_bin_width_ * log10(val_scale_log_inv_[i] * c_bas[i]));
+        new_key[i] = log_bin(val_scale_log_inv_[i] * c_bas[i]);
     }
-    new_key[no_basis_species_] = negative_floor_function(inv_log10_of_log_bin_width_ * log10(val_scale_log_inv_[num_key_log_-1] * dt));
+    new_key[no_basis_species_] = log_bin(val_scale_log_inv_[num_key_log_-1] * dt);
 
     new_key[no_basis_species_ + 1] = negative_floor_function(val_scale_lin_inv_[0] * temperature + 0.5);
+
+    // Pressure (Pa) in bins of the given width centred on its multiples, as temperature is binned
+    // on whole kelvins: a hit then comes from a solve within one bin width of the caller's
+    // pressure, as it comes from within 1 K of its temperature. With the entry the mineral
+    // entries move up by one; without it the key is the one before the entry existed.
+    int first_mineral_entry = no_basis_species_ + 2;
+    if (has_pressure_entry_)
+    {
+        new_key[first_mineral_entry] = negative_floor_function(inv_pressure_bin_pa_ * pressure + 0.5);
+        ++first_mineral_entry;
+    }
 
     // One key entry per mineral, from that mineral's own log activity (index i, in the order of
     // ICS_full's minerals, like the solver's ctot_min). Reading log_a_min[0] for every mineral
     // made two calls that differ only in the activity of mineral 1, 2, ... share a key.
     for (int i = 0; i < no_minerals_; ++i)
     {
-        new_key[no_basis_species_ + 2 + i] = negative_floor_function(val_scale_lin_inv_[i+1] * log_a_min[i] + 0.5);
+        new_key[first_mineral_entry + i] = negative_floor_function(val_scale_lin_inv_[i+1] * log_a_min[i] + 0.5);
     }
 
     return new_key;
